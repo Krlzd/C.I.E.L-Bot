@@ -1,3 +1,14 @@
+import asyncio
+
+import discord
+from discord import app_commands
+from discord.ext import commands
+
+
+class FunCog(commands.Cog):
+    def __init__(self, bot):
+        self.bot = bot
+
     @app_commands.command(name="cielchat", description="💬 Toggle personal chat mode with Ciel")
     @app_commands.describe(enable="Turn chat mode on or off")
     async def ciel_chat(self, interaction: discord.Interaction, enable: bool):
@@ -66,6 +77,7 @@
                     ephemeral=True
                 )
 
+    @commands.Cog.listener()
     async def handle_ciel_chat(self, message: discord.Message):
         """Handle messages when Ciel chat mode is enabled"""
         if not hasattr(self.bot, 'ciel_chat_users') or message.author.id not in self.bot.ciel_chat_users:
@@ -80,22 +92,24 @@
             return
 
         # Skip if the message is a command
-        if message.content.startswith(self.bot.command_prefix):
+        context = await self.bot.get_context(message)
+        if context.valid:
             return
 
         # Process the message with Ciel's personality
         try:
             # In a real implementation, you would use the Anthropic API here
             # with the stored API key and Ciel's personality prompt
-            response = f"💬 Ciel's response to '{message.content}':\n" +
-            f"As Ciel, I would say... (this is a placeholder response)\n" +
-            f"Remember, I'm Ciel from Tsukihime and Fate/Grand Order! I'm cheerful, kind, and always ready to help.\n" +
-            f"How can I assist you today?"
+            response = (
+                f"💬 Ciel's response to '{message.content}':\n"
+                "As Ciel, I would say... (this is a placeholder response)\n"
+                "Remember, I'm Ciel from Tsukihime and Fate/Grand Order! I'm cheerful, kind, and always ready to help.\n"
+                "How can I assist you today?"
+            )
 
             await message.channel.send(response)
         except Exception as e:
             await message.channel.send(f"❌ Error processing Ciel chat: {str(e)}")
 
-    async def setup_hook(self):
-        # Register the message handler
-        self.bot.add_listener(self.handle_ciel_chat, "on_message")
+async def setup(bot):
+    await bot.add_cog(FunCog(bot))
