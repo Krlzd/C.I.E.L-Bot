@@ -11,6 +11,20 @@ logger = logging.getLogger(__name__)
 GEMINI_MODEL = "gemini-3.8-flash"
 
 
+class GeminiAPIError(Exception):
+    def __init__(self, status):
+        if status in (400, 401, 403):
+            message = (
+                "Gemini rejected that key or request. Check that the key is valid "
+                "and has Gemini API access."
+            )
+        elif status == 429:
+            message = "Gemini's rate limit or quota was reached. Please try again later."
+        else:
+            message = f"Gemini returned an error (HTTP {status}). Please try again later."
+        super().__init__(message)
+
+
 class GeminiKeyModal(discord.ui.Modal, title="Set your Gemini API key"):
     def __init__(self, cog, channel_id):
         super().__init__(timeout=300)
@@ -33,6 +47,33 @@ class GeminiKeyModal(discord.ui.Modal, title="Set your Gemini API key"):
             )
             return
 
+        try:
+            await self.cog._generate_content(
+                api_key,
+                [{"role": "user", "parts": [{"text": "Reply with OK."}]}],
+                "Reply with OK.",
+                max_output_tokens=8,
+            )
+        except GeminiAPIError as error:
+            await interaction.response.send_message(
+                f"❌ {error}", ephemeral=True
+            )
+            return
+        except asyncio.TimeoutError:
+            logger.warning("Gemini key verification timed out")
+            await interaction.response.send_message(
+                "Gemini took too long to verify that key. Please try again.",
+                ephemeral=True,
+            )
+            return
+        except (aiohttp.ClientError, ValueError):
+            logger.exception("Gemini key verification request failed")
+            await interaction.response.send_message(
+                "I couldn't reach Gemini to verify that key. Please try again later.",
+                ephemeral=True,
+            )
+            return
+
         self.cog.chat_users[interaction.user.id] = {
             "api_key": api_key,
             "channel_id": self.channel_id,
@@ -51,6 +92,31 @@ class FunCog(commands.Cog):
         self.bot = bot
         self.chat_users = {}
         self.user_locks = {}
+
+    async def _generate_content(
+        self, api_key, contents, system_instruction, max_output_tokens
+    ):
+        if self.bot.session is None:
+            raise GeminiAPIError(503)
+
+        request_body = {
+            "systemInstruction": {"parts": [{"text": system_instruction}]},
+            "contents": contents,
+            "generationConfig": {"maxOutputTokens": max_output_tokens},
+        }
+        url = (
+            "https://generativelanguage.googleapis.com/v1beta/models/"
+            f"{GEMINI_MODEL}:generateContent"
+        )
+        async with self.bot.session.post(
+            url,
+            json=request_body,
+            headers={"x-goog-api-key": api_key},
+            timeout=aiohttp.ClientTimeout(total=45),
+        ) as response:
+            if response.status >= 400:
+                raise GeminiAPIError(response.status)
+            return await response.json()
 
     @app_commands.command(name="cielchat", description="💬 Toggle personal chat mode with Ciel")
     @app_commands.describe(enable="Turn chat mode on or off")
@@ -118,51 +184,23 @@ class FunCog(commands.Cog):
                 *history[-10:],
                 {"role": "user", "parts": [{"text": message.content.strip()}]},
             ]
-            request_body = {
-                "systemInstruction": {
-                    "parts": [{
-                        "text": (
-                            "You are Ciel, the friendly assistant for this Discord bot. "
-                            "Be helpful, kind, and concise."
-                        )
-                    }]
-                },
-                "contents": contents,
-                "generationConfig": {"maxOutputTokens": 512},
-            }
-            url = (
-                "https://generativelanguage.googleapis.com/v1beta/models/"
-                f"{GEMINI_MODEL}:generateContent"
-            )
-
             try:
-                async with self.bot.session.post(
-                    url,
-                    json=request_body,
-                    headers={"x-goog-api-key": user_data["api_key"]},
-                    timeout=aiohttp.ClientTimeout(total=45),
-                ) as response:
-                    if self.chat_users.get(user_id) is not user_data:
-                        return
-                    if response.status >= 400:
-                        if response.status in (400, 401, 403):
-                            error_message = (
-                                "Gemini rejected the request. Check that your API key is "
-                                "valid and has Gemini API access."
-                            )
-                        elif response.status == 429:
-                            error_message = (
-                                "Gemini's rate limit or quota was reached. Please try again later."
-                            )
-                        else:
-                            error_message = (
-                                f"Gemini returned an error (HTTP {response.status}). "
-                                "Please try again later."
-                            )
-                        await message.reply(error_message, mention_author=False)
-                        return
-
-                    result = await response.json()
+                result = await self._generate_content(
+                    user_data["api_key"],
+                    contents,
+                    (
+                        "You are Ciel, the friendly assistant for this Discord bot. "
+                        "Be helpful, kind, and concise."
+                    ),
+                    max_output_tokens=512,
+                )
+                if self.chat_users.get(user_id) is not user_data:
+                    return
+            except GeminiAPIError as error:
+                if self.chat_users.get(user_id) is not user_data:
+                    return
+                await message.reply(str(error), mention_author=False)
+                return
             except asyncio.TimeoutError:
                 if self.chat_users.get(user_id) is not user_data:
                     return

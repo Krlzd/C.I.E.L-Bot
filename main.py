@@ -1,10 +1,13 @@
 import os
 import asyncio
+import logging
 import discord
 from discord.ext import commands
 from dotenv import load_dotenv
 from threading import Thread
 from flask import Flask
+
+logging.basicConfig(level=logging.INFO)
 
 load_dotenv()
 
@@ -84,14 +87,19 @@ class FGOBot(commands.Bot):
         await super().close()
 
 async def main():
+    token = os.getenv('DISCORD_TOKEN')
+    if not token:
+        raise RuntimeError("DISCORD_TOKEN is missing from the environment.")
+
     # Start Flask web server in background thread
     web_thread = Thread(target=run_web)
     web_thread.daemon = True
     web_thread.start()
     print(f"Web server started on port {os.environ.get('PORT', 8080)}")
     
+    print("Starting Discord bot connection...")
     async with FGOBot() as bot:
-        await bot.start(os.getenv('DISCORD_TOKEN'))
+        await bot.start(token)
 
 if __name__ == '__main__':
     asyncio.run(main())
