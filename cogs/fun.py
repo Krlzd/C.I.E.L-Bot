@@ -42,7 +42,7 @@ class GeminiKeyModal(discord.ui.Modal, title="Set your Gemini API key"):
             "✅ Gemini chat is enabled in this channel. Messages you send here are sent "
             "to Google Gemini. Use `/cielchat enable:False` to disable chat and clear "
             "your saved key.",
-            ephemeral=True,
+            ephemeral=False,
         )
 
 
