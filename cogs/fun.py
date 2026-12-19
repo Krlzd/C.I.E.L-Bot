@@ -1,115 +1,219 @@
 import asyncio
+import logging
 
+import aiohttp
 import discord
 from discord import app_commands
 from discord.ext import commands
 
 
+logger = logging.getLogger(__name__)
+GEMINI_MODEL = "gemini-3.8-flash"
+
+
+class GeminiKeyModal(discord.ui.Modal, title="Set your Gemini API key"):
+    def __init__(self, cog, channel_id):
+        super().__init__(timeout=300)
+        self.cog = cog
+        self.channel_id = channel_id
+        self.api_key = discord.ui.TextInput(
+            label="Google Gemini API key",
+            placeholder="Paste your key from Google AI Studio",
+            min_length=1,
+            max_length=512,
+            required=True,
+        )
+        self.add_item(self.api_key)
+
+    async def on_submit(self, interaction: discord.Interaction):
+        api_key = self.api_key.value.strip()
+        if not api_key:
+            await interaction.response.send_message(
+                "Please enter a Gemini API key.", ephemeral=True
+            )
+            return
+
+        self.cog.chat_users[interaction.user.id] = {
+            "api_key": api_key,
+            "channel_id": self.channel_id,
+            "history": [],
+        }
+        await interaction.response.send_message(
+            "✅ Gemini chat is enabled in this channel. Messages you send here are sent "
+            "to Google Gemini. Use `/cielchat enable:False` to disable chat and clear "
+            "your saved key.",
+            ephemeral=True,
+        )
+
+
 class FunCog(commands.Cog):
     def __init__(self, bot):
         self.bot = bot
+        self.chat_users = {}
+        self.user_locks = {}
 
     @app_commands.command(name="cielchat", description="💬 Toggle personal chat mode with Ciel")
     @app_commands.describe(enable="Turn chat mode on or off")
     async def ciel_chat(self, interaction: discord.Interaction, enable: bool):
-        """Toggle personal chat mode with Ciel"""
-        if not hasattr(self.bot, 'ciel_chat_users'):
-            self.bot.ciel_chat_users = {}
-
+        """Enable Gemini chat or clear its saved key and chat history."""
         if enable:
-            # Ask for API key if not already provided
-            if interaction.user.id not in self.bot.ciel_chat_users:
+            if interaction.user.id in self.chat_users:
                 await interaction.response.send_message(
-                    "🔑 Please provide your Anthropic API key to enable Ciel chat mode:",
-                    ephemeral=True
+                    "Gemini chat is already enabled. Use `/cielchat enable:False` "
+                    "to clear your key before setting a different one.",
+                    ephemeral=True,
                 )
-
-                def check(m):
-                    return m.author.id == interaction.user.id and m.channel.id == interaction.channel_id
-
-                try:
-                    msg = await self.bot.wait_for('message', timeout=60.0, check=check)
-                    api_key = msg.content.strip()
-
-                    # Validate API key format (basic check)
-                    if not api_key.startswith('sk-ant-') or len(api_key) < 32:
-                        await interaction.followup.send(
-                            "❌ Invalid API key format. Please provide a valid Anthropic API key.",
-                            ephemeral=True
-                        )
-                        return
-
-                    # Store the API key (in a real implementation, you would encrypt this)
-                    self.bot.ciel_chat_users[interaction.user.id] = {
-                        "api_key": api_key,
-                        "enabled": True
-                    }
-
-                    await interaction.followup.send(
-                        "✅ Ciel chat mode enabled! You can now chat with Ciel personally.\n" +
-                        "Type your messages normally, and Ciel will respond with her personality.\n" +
-                        "To disable, use `/cielchat enable:False`.",
-                        ephemeral=False
-                    )
-                except asyncio.TimeoutError:
-                    await interaction.followup.send(
-                        "⏰ API key entry timed out. Please try again with `/cielchat enable:True`.",
-                        ephemeral=True
-                    )
             else:
-                # Enable existing chat mode
-                self.bot.ciel_chat_users[interaction.user.id]["enabled"] = True
-                await interaction.response.send_message(
-                    "✅ Ciel chat mode re-enabled! You can continue chatting with Ciel.",
-                    ephemeral=False
+                await interaction.response.send_modal(
+                    GeminiKeyModal(self, interaction.channel_id)
                 )
         else:
-            # Disable chat mode
-            if interaction.user.id in self.bot.ciel_chat_users:
-                self.bot.ciel_chat_users[interaction.user.id]["enabled"] = False
+            if self.chat_users.pop(interaction.user.id, None):
+                lock = self.user_locks.get(interaction.user.id)
+                if lock is not None and not lock.locked():
+                    self.user_locks.pop(interaction.user.id, None)
                 await interaction.response.send_message(
-                    "🔇 Ciel chat mode disabled. You won't receive personal responses from Ciel anymore.",
-                    ephemeral=False
+                    "🔇 Gemini chat disabled. Your saved key and chat history were cleared.",
+                    ephemeral=True,
                 )
             else:
                 await interaction.response.send_message(
-                    "❌ You don't have Ciel chat mode enabled. Use `/cielchat enable:True` to enable it.",
-                    ephemeral=True
+                    "Gemini chat isn't enabled. Use `/cielchat enable:True` to set it up.",
+                    ephemeral=True,
                 )
 
     @commands.Cog.listener()
     async def handle_ciel_chat(self, message: discord.Message):
-        """Handle messages when Ciel chat mode is enabled"""
-        if not hasattr(self.bot, 'ciel_chat_users') or message.author.id not in self.bot.ciel_chat_users:
+        """Send enabled users' messages to Gemini and reply with the result."""
+        user_id = message.author.id
+        user_data = self.chat_users.get(user_id)
+        if (
+            message.author.bot
+            or user_data is None
+            or message.channel.id != user_data["channel_id"]
+            or not message.content.strip()
+        ):
             return
 
-        user_data = self.bot.ciel_chat_users[message.author.id]
-        if not user_data.get("enabled"):
-            return
-
-        # Skip if the message is from the bot itself
-        if message.author == self.bot.user:
-            return
-
-        # Skip if the message is a command
         context = await self.bot.get_context(message)
         if context.valid:
             return
 
-        # Process the message with Ciel's personality
-        try:
-            # In a real implementation, you would use the Anthropic API here
-            # with the stored API key and Ciel's personality prompt
-            response = (
-                f"💬 Ciel's response to '{message.content}':\n"
-                "As Ciel, I would say... (this is a placeholder response)\n"
-                "Remember, I'm Ciel from Tsukihime and Fate/Grand Order! I'm cheerful, kind, and always ready to help.\n"
-                "How can I assist you today?"
+        lock = self.user_locks.setdefault(user_id, asyncio.Lock())
+        async with lock:
+            user_data = self.chat_users.get(user_id)
+            if user_data is None:
+                return
+
+            history = user_data["history"]
+            contents = [
+                *history[-10:],
+                {"role": "user", "parts": [{"text": message.content.strip()}]},
+            ]
+            request_body = {
+                "systemInstruction": {
+                    "parts": [{
+                        "text": (
+                            "You are Ciel, the friendly assistant for this Discord bot. "
+                            "Be helpful, kind, and concise."
+                        )
+                    }]
+                },
+                "contents": contents,
+                "generationConfig": {"maxOutputTokens": 512},
+            }
+            url = (
+                "https://generativelanguage.googleapis.com/v1beta/models/"
+                f"{GEMINI_MODEL}:generateContent"
             )
 
-            await message.channel.send(response)
-        except Exception as e:
-            await message.channel.send(f"❌ Error processing Ciel chat: {str(e)}")
+            try:
+                async with self.bot.session.post(
+                    url,
+                    json=request_body,
+                    headers={"x-goog-api-key": user_data["api_key"]},
+                    timeout=aiohttp.ClientTimeout(total=45),
+                ) as response:
+                    if self.chat_users.get(user_id) is not user_data:
+                        return
+                    if response.status >= 400:
+                        if response.status in (400, 401, 403):
+                            error_message = (
+                                "Gemini rejected the request. Check that your API key is "
+                                "valid and has Gemini API access."
+                            )
+                        elif response.status == 429:
+                            error_message = (
+                                "Gemini's rate limit or quota was reached. Please try again later."
+                            )
+                        else:
+                            error_message = (
+                                f"Gemini returned an error (HTTP {response.status}). "
+                                "Please try again later."
+                            )
+                        await message.reply(error_message, mention_author=False)
+                        return
+
+                    result = await response.json()
+            except asyncio.TimeoutError:
+                if self.chat_users.get(user_id) is not user_data:
+                    return
+                logger.warning("Gemini request timed out for user %s", user_id)
+                await message.reply("Gemini took too long to respond. Please try again.", mention_author=False)
+                return
+            except (aiohttp.ClientError, ValueError):
+                if self.chat_users.get(user_id) is not user_data:
+                    return
+                logger.exception("Gemini request failed for user %s", user_id)
+                await message.reply("I couldn't reach Gemini. Please try again later.", mention_author=False)
+                return
+
+            if self.chat_users.get(user_id) is not user_data:
+                return
+
+            candidates = result.get("candidates", [])
+            parts = candidates[0].get("content", {}).get("parts", []) if candidates else []
+            reply = "\n".join(
+                part["text"]
+                for part in parts
+                if not part.get("thought", False)
+                and isinstance(part.get("text"), str)
+            ).strip()
+            if not reply:
+                block_reason = result.get("promptFeedback", {}).get("blockReason")
+                if block_reason:
+                    await message.reply(
+                        "Gemini couldn't respond to that message because it was blocked by its safety filters.",
+                        mention_author=False,
+                    )
+                else:
+                    await message.reply(
+                        "Gemini returned an empty response. Please try rephrasing your message.",
+                        mention_author=False,
+                    )
+                return
+
+            history.extend([
+                {"role": "user", "parts": [{"text": message.content.strip()}]},
+                {"role": "model", "parts": [{"text": reply}]},
+            ])
+            del history[:-10]
+
+            for offset in range(0, len(reply), 1900):
+                if self.chat_users.get(user_id) is not user_data:
+                    return
+                chunk = reply[offset:offset + 1900]
+                if offset == 0:
+                    await message.reply(
+                        chunk,
+                        mention_author=False,
+                        allowed_mentions=discord.AllowedMentions.none(),
+                    )
+                else:
+                    await message.channel.send(
+                        chunk,
+                        allowed_mentions=discord.AllowedMentions.none(),
+                    )
 
 async def setup(bot):
     await bot.add_cog(FunCog(bot))
