@@ -91,8 +91,16 @@ class FunCog(commands.Cog):
             message.author.bot
             or user_data is None
             or message.channel.id != user_data["channel_id"]
-            or not message.content.strip()
         ):
+            return
+
+        if not message.content.strip():
+            await message.reply(
+                "I received your message but couldn't read its text. If you sent text, "
+                "enable **Message Content Intent** for this bot in the Discord Developer "
+                "Portal, then restart the bot.",
+                mention_author=False,
+            )
             return
 
         context = await self.bot.get_context(message)
