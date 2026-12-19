@@ -6,7 +6,7 @@ https://discord.com/oauth2/authorize?client_id=1114070231816609823
 
 ## Gemini chat
 
-Create a Gemini API key in [Google AI Studio](https://aistudio.google.com/apikey), then run `/cielchat enable:True` in the Discord channel where you want to chat and enter the key in the private modal. The bot verifies the key with a small Gemini request before enabling chat. Messages you send in that channel are sent to Gemini; the bot replies there and keeps a short conversation history in memory while running.
+Create a Gemini API key in [Google AI Studio](https://aistudio.google.com/apikey), then run `/cielchat enable:True` in the Discord channel where you want to chat and enter the key in the private modal. The bot checks the key and model access before enabling chat. Messages you send in that channel are sent to Gemini; the bot replies there and keeps a short conversation history in memory while running.
 
 Run `/cielchat enable:False` to disable chat and clear the saved key and history. Keys and chat history are only stored in the bot's memory and are lost when it restarts. Never post an API key in a channel.
 

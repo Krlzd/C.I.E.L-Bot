@@ -20,6 +20,11 @@ class GeminiAPIError(Exception):
             )
         elif status == 429:
             message = "Gemini's rate limit or quota was reached. Please try again later."
+        elif status == 404:
+            message = (
+                "Gemini could not find this model for your key. Check model availability "
+                "in Google AI Studio."
+            )
         else:
             message = f"Gemini returned an error (HTTP {status}). Please try again later."
         super().__init__(message)
@@ -47,44 +52,40 @@ class GeminiKeyModal(discord.ui.Modal, title="Set your Gemini API key"):
             )
             return
 
+        await interaction.response.defer(ephemeral=True, thinking=True)
         try:
-            await self.cog._generate_content(
-                api_key,
-                [{"role": "user", "parts": [{"text": "Reply with OK."}]}],
-                "Reply with OK.",
-                max_output_tokens=8,
-            )
+            await self.cog._verify_gemini_key(api_key)
         except GeminiAPIError as error:
-            await interaction.response.send_message(
-                f"❌ {error}", ephemeral=True
-            )
+            await interaction.edit_original_response(content=f"❌ {error}")
             return
         except asyncio.TimeoutError:
             logger.warning("Gemini key verification timed out")
-            await interaction.response.send_message(
-                "Gemini took too long to verify that key. Please try again.",
-                ephemeral=True,
+            await interaction.edit_original_response(
+                content="Gemini took too long to verify that key. Please try again."
             )
             return
         except (aiohttp.ClientError, ValueError):
             logger.exception("Gemini key verification request failed")
-            await interaction.response.send_message(
-                "I couldn't reach Gemini to verify that key. Please try again later.",
-                ephemeral=True,
+            await interaction.edit_original_response(
+                content="I couldn't reach Gemini to verify that key. Please try again later."
             )
             return
 
+        channel = interaction.channel
         self.cog.chat_users[interaction.user.id] = {
             "api_key": api_key,
             "channel_id": self.channel_id,
             "history": [],
         }
-        await interaction.response.send_message(
-            "✅ Gemini chat is enabled in this channel. Messages you send here are sent "
-            "to Google Gemini. Use `/cielchat enable:False` to disable chat and clear "
-            "your saved key.",
-            ephemeral=False,
+        await interaction.edit_original_response(
+            content="✅ Gemini API key verified. Chat is enabled in this channel."
         )
+        if channel is not None:
+            await channel.send(
+                "✅ Gemini chat is enabled in this channel. Messages you send here are "
+                "sent to Google Gemini. Use `/cielchat enable:False` to disable chat and "
+                "clear your saved key."
+            )
 
 
 class FunCog(commands.Cog):
@@ -92,6 +93,25 @@ class FunCog(commands.Cog):
         self.bot = bot
         self.chat_users = {}
         self.user_locks = {}
+
+    async def _verify_gemini_key(self, api_key):
+        if self.bot.session is None:
+            raise GeminiAPIError(503)
+
+        url = (
+            "https://generativelanguage.googleapis.com/v1beta/models/"
+            f"{GEMINI_MODEL}"
+        )
+        async with self.bot.session.get(
+            url,
+            headers={"x-goog-api-key": api_key},
+            timeout=aiohttp.ClientTimeout(total=15),
+        ) as response:
+            if response.status >= 400:
+                raise GeminiAPIError(response.status)
+            model = await response.json()
+            if "generateContent" not in model.get("supportedGenerationMethods", []):
+                raise GeminiAPIError(501)
 
     async def _generate_content(
         self, api_key, contents, system_instruction, max_output_tokens
