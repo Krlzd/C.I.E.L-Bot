@@ -168,7 +168,7 @@ class FunCog(commands.Cog):
                     ephemeral=True,
                 )
 
-    @commands.Cog.listener()
+    @commands.Cog.listener("on_message")
     async def handle_ciel_chat(self, message: discord.Message):
         """Send enabled users' messages to Gemini and reply with the result."""
         user_id = message.author.id

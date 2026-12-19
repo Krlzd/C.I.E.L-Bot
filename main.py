@@ -79,7 +79,9 @@ class FGOBot(commands.Bot):
                 data = utility_cog.afk_users[mention.id]
                 await message.reply(f"💤 {mention.display_name} is AFK: {data['reason']}", delete_after=10)
         
-        await self.process_commands(message)
+        context = await self.get_context(message)
+        if context.valid:
+            await self.invoke(context)
     
     async def close(self):
         if self.session:
